@@ -64,8 +64,6 @@ OPENAI_MODEL=gpt-5.4-mini
 LOG_LEVEL=INFO
 ```
 
-Do not commit `.env`. It is intentionally ignored by Git and excluded from the
-Docker build context.
 
 ## Install dependencies
 
@@ -193,4 +191,3 @@ execution role.
 - Do not bake secrets into the Docker image.
 - `GET /ping` is a health check and does not call Tavily/OpenAI.
 - `POST /invocations` with a valid `company_query` calls Tavily/OpenAI.
-- Reports are educational and are not investment advice.
