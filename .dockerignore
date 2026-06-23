@@ -1,0 +1,31 @@
+# Secrets and local configuration
+.env
+.env.*
+
+# Version control and editor files
+.git
+.gitignore
+.DS_Store
+.idea
+.vscode
+
+# Local Python environment and caches
+.venv
+__pycache__
+*.py[cod]
+.pytest_cache
+.ruff_cache
+.mypy_cache
+.coverage
+htmlcov
+
+# Development-only and generated content
+tests
+outputs
+learning-records
+lessons
+reference
+assets
+dist
+build
+*.egg-info
