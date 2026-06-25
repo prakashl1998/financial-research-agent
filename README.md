@@ -8,6 +8,10 @@ Amazon Bedrock AgentCore-compatible HTTP runtime.
 This project is for educational research only. It does not provide personalized
 financial advice and does not execute trades.
 
+The AgentCore container is instrumented with AWS Distro for OpenTelemetry
+(`aws-opentelemetry-distro`) so CloudWatch can show AgentCore service telemetry,
+Python app/framework spans, LangGraph spans, and small custom workflow spans.
+
 ## What it does
 
 Input:
@@ -64,6 +68,19 @@ OPENAI_MODEL=gpt-5.4-mini
 LOG_LEVEL=INFO
 ```
 
+For an AgentCore Runtime deployment with CloudWatch observability enabled, add
+these non-secret OpenTelemetry variables in the Runtime configuration:
+
+```text
+OTEL_PYTHON_DISTRO=aws_distro
+OTEL_PYTHON_CONFIGURATOR=aws_configurator
+OTEL_TRACES_EXPORTER=otlp
+OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf
+OTEL_RESOURCE_ATTRIBUTES=service.name=financial-research-agent
+```
+
+Do not put AWS access keys in the Docker image or Runtime environment. The
+Runtime should use its execution role.
 
 ## Install dependencies
 
@@ -115,7 +132,9 @@ The `/invocations` request uses paid Tavily/OpenAI API calls.
 
 ## Build the Docker image
 
-AgentCore Runtime expects a Linux ARM64 image.
+AgentCore Runtime expects a Linux ARM64 image. The image starts the app through
+`opentelemetry-instrument` so supported libraries and custom spans can emit
+trace data when OTEL runtime configuration is present.
 
 ```bash
 docker buildx build \
@@ -175,6 +194,11 @@ High-level flow:
    - `TAVILY_API_KEY`
    - `OPENAI_MODEL`
    - `LOG_LEVEL`
+   - `OTEL_PYTHON_DISTRO`
+   - `OTEL_PYTHON_CONFIGURATOR`
+   - `OTEL_TRACES_EXPORTER`
+   - `OTEL_EXPORTER_OTLP_PROTOCOL`
+   - `OTEL_RESOURCE_ATTRIBUTES`
 6. Invoke the runtime with:
 
 ```json
@@ -184,6 +208,38 @@ High-level flow:
 For production use, move API keys out of plaintext runtime environment
 variables and load them from AWS Secrets Manager with a least-privilege
 execution role.
+
+## Observability
+
+The deployed Runtime can be inspected in CloudWatch through two related
+identities:
+
+- the AgentCore Runtime name, such as `FinancialResearchAgent`;
+- the OpenTelemetry service name, `financial-research-agent`.
+
+The Runtime layer shows AgentCore-managed activity such as
+`InvokeAgentRuntime`, sessions, request outcomes, latency, and runtime metrics.
+
+The application layer shows Python and workflow activity such as:
+
+```text
+POST /invocations
+invoke_agent langgraph
+financial_research.validate_request
+financial_research.generate_report
+financial_research.search_company
+financial_research.analyze_company
+```
+
+The custom `financial_research.*` spans attach low-risk attributes such as
+request validity, query length, result counts, model name, and report/source
+counts. They intentionally avoid API keys, raw search snippets, prompts, full
+model responses, full reports, and plaintext environment variables.
+
+For invalid JSON, the request may fail before application code receives a
+parsed request. For valid JSON with invalid content, such as a whitespace-only
+`company_query`, the `financial_research.validate_request` span should show the
+application-level validation failure.
 
 ## Important safety notes
 

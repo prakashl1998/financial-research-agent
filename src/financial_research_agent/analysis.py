@@ -2,8 +2,13 @@
 
 from typing import Any, Protocol
 
+from opentelemetry import trace
+from opentelemetry.trace import Status, StatusCode
+
 from financial_research_agent.models import ResearchReport, SearchResult
 from financial_research_agent.state import ResearchState
+
+tracer = trace.get_tracer(__name__)
 
 SYSTEM_INSTRUCTIONS = """\
 You are an educational financial research analyst.
@@ -79,25 +84,42 @@ def analyze_company(
     model: str,
 ) -> dict[str, ResearchReport]:
     """Analyze search evidence and return the report state update."""
-    search_results = state.get("search_results", ())
-    if not search_results:
-        raise AnalysisError("Search results are required before analysis")
+    with tracer.start_as_current_span("financial_research.analyze_company") as span:
+        search_results = state.get("search_results", ())
+        span.set_attribute("analysis.evidence_source_count", len(search_results))
+        span.set_attribute("analysis.model", model)
+        span.set_attribute("analysis.max_output_tokens", 1800)
+        if not search_results:
+            span.set_status(Status(StatusCode.ERROR, "missing_search_results"))
+            raise AnalysisError("Search results are required before analysis")
 
-    response = client.responses.parse(
-        model=model,
-        instructions=SYSTEM_INSTRUCTIONS,
-        input=format_search_evidence(state["company_query"], search_results),
-        text_format=ResearchReport,
-        max_output_tokens=1800,
-        store=False,
-    )
-    if response.output_parsed is None:
-        raise AnalysisError("OpenAI returned no parsed research report")
+        try:
+            response = client.responses.parse(
+                model=model,
+                instructions=SYSTEM_INSTRUCTIONS,
+                input=format_search_evidence(state["company_query"], search_results),
+                text_format=ResearchReport,
+                max_output_tokens=1800,
+                store=False,
+            )
+        except Exception as error:
+            span.record_exception(error)
+            span.set_status(Status(StatusCode.ERROR, type(error).__name__))
+            raise
 
-    allowed_sources = {str(result.url) for result in search_results}
-    report_sources = {str(source) for source in response.output_parsed.sources}
-    unsupported_sources = report_sources - allowed_sources
-    if unsupported_sources:
-        raise AnalysisError("OpenAI returned unsupported source URLs")
+        if response.output_parsed is None:
+            span.set_status(Status(StatusCode.ERROR, "missing_parsed_report"))
+            raise AnalysisError("OpenAI returned no parsed research report")
 
-    return {"report": response.output_parsed}
+        allowed_sources = {str(result.url) for result in search_results}
+        report_sources = {str(source) for source in response.output_parsed.sources}
+        unsupported_sources = report_sources - allowed_sources
+        span.set_attribute("analysis.report_source_count", len(report_sources))
+        span.set_attribute(
+            "analysis.unsupported_source_count", len(unsupported_sources)
+        )
+        if unsupported_sources:
+            span.set_status(Status(StatusCode.ERROR, "unsupported_sources"))
+            raise AnalysisError("OpenAI returned unsupported source URLs")
+
+        return {"report": response.output_parsed}
